@@ -1,0 +1,41 @@
+{
+  "name": "cortex-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 3000 --strictPort",
+    "build": "vite build",
+    "start": "node server.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 3000 --strictPort",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "1.1.15",
+    "@tanstack/react-query": "5.90.21",
+    "@tanstack/react-table": "8.21.3",
+    "@xyflow/react": "12.10.1",
+    "clsx": "2.1.1",
+    "lucide-react": "0.577.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "recharts": "3.7.0",
+    "tailwind-merge": "3.5.0",
+    "zod": "^4.6.7",
+    "react-router-dom": "^7.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@tailwindcss/postcss": "4.2.1",
+    "eslint": "9.39.3",
+    "tailwindcss": "4.2.1",
+    "vitest": "3.2.4",
+    "vite": "7.3.8",
+    "@vitejs/plugin-react": "^5.0.0",
+    "@eslint/js": "9.39.3",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "14.0.0"
+  }
+}

@@ -1,0 +1,11 @@
+# Evaluations and diagnostics
+
+The deterministic evaluator computes set overlap: number of unique reference words found in the case-folded output divided by unique reference words. It records score, reference, evaluator name/version, trace ID, heuristic disclaimer and zero local evaluation cost. Punctuation remains part of whitespace-delimited words. This metric does not verify truth, correctness, groundedness or hallucination absence.
+
+Single-trace evaluation POST requests run synchronously and persist results. Datasets store immutable version-one items; `POST /v1/datasets/{id}/versions` creates an additional snapshot. `GET` on the same path lists versions. `POST /v1/datasets/{id}/evaluate` accepts an optional version_id and schedules an in-process background batch of up to 100 items. Each item must contain trace_id and a nonempty reference; every trace is authorized before work starts. Results and run status are stored; `GET /v1/evaluation-runs?project_id=...` lists runs. The UI supports version creation and evaluating version one.
+
+Background tasks are not durable across process termination and do not retry automatically. Concurrent version creation needs database locking before distributed use. External model judges, additional evaluation criteria, job retries and historical comparison charts are pending.
+
+The debugger identifies recorded error status, slow spans over five seconds, empty retrieval output, token counts over 16,000 and repeated kind/name combinations. Every finding includes affected span IDs, observation, severity, uncertainty and remediation. These are deterministic observations; the causal explanation still requires investigation. Payloads are never sent to an LLM.
+
+Trace diff compares input/output, model, latency, usage, cost, status, errors and attributes after structural alignment. It does not currently compare separate evaluation records. Recorded replay copies historical results rather than running an evaluator or model again. Live replay is supported only for the allowlisted local-research, local-rag and local-support adapters: they execute deterministic in-memory workflows and record fresh timings, without external model or tool calls. Arbitrary and side-effecting adapters are rejected.

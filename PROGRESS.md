@@ -1,0 +1,59 @@
+# Implementation progress
+
+- Repository inspected: empty; Python 3.12 and Node 24 available. No existing source or Git repository.
+- Roadmap and architecture conventions created. Implementation underway.
+
+## Foundation and observability
+- Implemented FastAPI/SQLAlchemy persistence, migrations, hashed credentials and API keys, sessions and project membership authorization.
+- Implemented idempotent transactional ingestion, cycle rejection and late-parent isolation checks.
+- Implemented sync/async Python SDK, bounded exporter, redaction, sampling, flush and deterministic local agents.
+- Next.js dashboard, trace table, waterfall/tree, span inspector, execution graph and key management implemented.
+
+## Analytics and intelligence
+- Persisted telemetry aggregation, percentiles, explicit unknown prices, effective-date decimal pricing, polling-backed SSE.
+- Structural trace diff, evidence-linked rule diagnostics, reference-overlap evaluation, datasets, side-effect-free recorded replay.
+- Manually evaluated alert rules with cooldown, events and acknowledgment; retention dry-run utility.
+
+## Verification so far
+- Backend/SDK: 13 tests passed (latest run 4.48s).
+- Web: TypeScript and ESLint passed; Next.js production build passed; Vitest 3 tests passed.
+- Fixed a timezone serialization bug found by replay testing and a UTF-8 BOM issue found by the CSS build.
+- Local API and web servers launched. Browser E2E verification underway.
+- Docker is not installed; Compose execution cannot be verified on this host.
+- Full requested scope is not complete: see final limitations and follow-on roadmap before production use.
+
+## Subsequent implementation and hardening
+- Added owner-managed admin/developer/viewer membership, organization creation and project grouping, with a second migration.
+- Added explicit non-streaming OpenAI and sync/async LangGraph invocation adapters, tested with local client contracts.
+- Added allowlisted live replay of three deterministic local workflows; arbitrary and external side-effecting adapters remain rejected.
+- Added immutable dataset snapshots and persisted in-process background batch evaluation runs.
+- Added authenticated OTLP/HTTP JSON trace import; protobuf is explicitly unsupported.
+- Replaced per-span ingestion relationship queries with batch preloading; added atomic batch isolation and UTC normalization tests.
+- Excluded recorded reconstructions from default analytics.
+- Updated Next.js to 16.4.6 and Zod to 4.6.7 after dependency audit findings; production npm audit reports zero known advisories.
+- Latest full verification: 21 backend/SDK tests, 3 Vitest tests, Ruff, ESLint, TypeScript and production build passed.
+- Browser testing exercised registration, projects, keys, ingestion, spans, debugger, recorded replay, comparison, demo loading and theme/mobile screenshots; found and fixed stale client identity after server logout.
+
+## Final verification and handoff
+- Final Playwright scenario passed in 6.7s (9.2s including runner): account/project/key/ingestion/inspection/debugger/replay/diff/demo/themes/mobile/logout/login.
+- Final frontend ESLint, strict TypeScript and production build passed after fixing light-theme text inheritance. The browser test verifies the computed light-theme heading color.
+- Actual dark, light, mobile and trace-inspector screenshots generated and inspected in docs/screenshots.
+- Benchmark after batch relationship preloading: 1,000 spans in 1.115s, 897.18 spans/s, request P50 59.14ms, P95 66.42ms. Target remains unmet; SQLite/local sequential only.
+- Temporary API/web verification servers stopped; temporary source-editing scripts removed.
+- Git initialized locally; no commit, remote, package publication or cloud deployment performed.
+- Full report: docs/implementation-report.md. Docker/PostgreSQL execution, coverage and advanced roadmap work remain explicitly unverified or unfinished.
+
+## Requested repository layout change
+- Moved the API into top-level `backend/` and the Next.js application into top-level `frontend/`; removed the empty application container directory.
+- Updated Dockerfiles, Compose, CI, root commands, Python test configuration, maintenance/verification scripts, screenshot destinations and documentation.
+- Verified no stale application path references remain.
+- Verification after relocation: 21 backend/SDK tests, 3 frontend tests, Ruff, ESLint, TypeScript, production build and the Playwright workflow all passed. Temporary runtime servers stopped automatically.
+
+## Standalone React JavaScript frontend
+- Converted the frontend from Next.js/TypeScript to React with JavaScript/JSX, React Router and Vite at the user's request.
+- Source now lives in frontend/src: pages, components, lib and styles. Removed active Next.js configuration, TypeScript application files and Next.js dependencies.
+- Preserved the design, themes, real API workflows, deep links, cookies and SSE. Added Vite development proxying and a standard-library Node production server for static assets and streaming API proxying.
+- Updated Docker, CI, verification scripts, development conventions and documentation. The Python backend and separate TypeScript SDK remain independent.
+- Executed JavaScript ESLint, 3 Vitest tests and Vite production build successfully. Browser workflow passed from workspace.spec.js in 8.4s (10.7s including runner).
+- Production dependency audit reports zero known advisories. Vite reports a large workspace bundle warning; route-level lazy loading keeps that bundle off the landing page.
+- Backend verification was not repeated because backend source was unchanged; browser tests used the existing running API.

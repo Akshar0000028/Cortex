@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cortex-observe"
+version = "0.1.0"
+description = "Application-visible agent tracing for Cortex"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28,<0.29"]
+
+[tool.setuptools]
+packages = ["cortex"]

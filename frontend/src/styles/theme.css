@@ -1,0 +1,7 @@
+.app-shell{color:var(--text)}
+.light .sidebar nav button.active{color:#6547ab;background:#eeebf8}
+.light .status.success{color:#197451;background:#dcf4eb;border-color:#b2d9c8}
+.light .status.error{color:#a9354b;background:#fbe9ed;border-color:#e9bbc6}
+.light .kind{color:#66499b;background:#f0ecf8;border-color:#d7cbed}
+.light .green{color:#158465}
+.resource-actions{display:flex;gap:8px;flex-wrap:wrap}
