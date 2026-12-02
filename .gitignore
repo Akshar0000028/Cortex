@@ -17,3 +17,8 @@ coverage.json
 htmlcov/
 .runtime/
 **/dist/
+backups/
+*.dump
+*.dump.sha256
+.env.*
+!.env.example

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from .database import Record
+from .database import Record, Job
+from .locking import lock
 from .security import redact
 
 
@@ -20,6 +21,7 @@ def routes(DB, CurrentUser, access, load_trace):
 
     @router.post('/v1/datasets/{dataset_id}/versions')
     def version(dataset_id: str, body: VersionRequest, db: DB, u: CurrentUser):
+        lock(db, 'dataset-version:' + dataset_id)
         r = dataset(db, u, dataset_id)
         access(db, u, r.project_id, True)
         versions = [v for v in db.scalars(select(Record).where(Record.project_id == r.project_id, Record.kind == 'dataset_version')) if v.data['dataset_id'] == dataset_id]
@@ -39,7 +41,7 @@ def routes(DB, CurrentUser, access, load_trace):
         version_id: str | None = None
 
     @router.post('/v1/datasets/{dataset_id}/evaluate', status_code=202)
-    def evaluate_dataset(dataset_id: str, body: RunRequest, tasks: BackgroundTasks, db: DB, u: CurrentUser):
+    def evaluate_dataset(dataset_id: str, body: RunRequest, db: DB, u: CurrentUser):
         r = dataset(db, u, dataset_id)
         access(db, u, r.project_id, True)
         source = r
@@ -61,27 +63,14 @@ def routes(DB, CurrentUser, access, load_trace):
             prepared.append((trace.id, str(trace.data.get('output', '')), item['reference']))
         run = Record(project_id=r.project_id, kind='evaluation_run', data={'dataset_id': r.id, 'version_id': source.id, 'status': 'queued', 'evaluator': 'reference-token-overlap', 'evaluator_version': '1', 'item_count': len(items), 'cost': '0'})
         db.add(run)
+        db.flush()
+        db.add(Job(project_id=r.project_id, kind='evaluation', payload={'run_id': run.id, 'items': prepared}))
         db.commit()
-        def work():
-            try:
-                scores = []
-                for trace_id, output, reference in prepared:
-                    expected = set(reference.casefold().split())
-                    score = len(expected & set(output.casefold().split())) / len(expected)
-                    scores.append(score)
-                    db.add(Record(project_id=r.project_id, kind='evaluation', data={'trace_id': trace_id, 'run_id': run.id, 'score': score, 'reference': redact(reference), 'evaluator': 'reference-token-overlap', 'version': '1', 'judgment': 'heuristic, not verified correctness', 'cost': '0'}))
-                run.data = {**run.data, 'status': 'completed', 'average_score': sum(scores) / len(scores) if scores else None}
-                db.commit()
-            except Exception:
-                db.rollback()
-                run.data = {**run.data, 'status': 'failed'}
-                db.commit()
-        tasks.add_task(work)
         return {'id': run.id, **run.data}
 
     @router.get('/v1/evaluation-runs')
     def runs(project_id: str, db: DB, u: CurrentUser):
         access(db, u, project_id)
-        return [{'id': r.id, **r.data} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == 'evaluation_run'))]
+        return [{'id': r.id, **r.data} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == 'evaluation_run').order_by(Record.created.desc()).limit(100))]
 
     return router

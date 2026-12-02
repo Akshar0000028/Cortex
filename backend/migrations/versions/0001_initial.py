@@ -12,8 +12,10 @@ depends_on = None
 
 
 def upgrade():
-    Base.metadata.create_all(op.get_bind())
+    original = {'users', 'auth_sessions', 'projects', 'memberships', 'api_keys', 'traces', 'spans', 'records'}
+    Base.metadata.create_all(op.get_bind(), tables=[table for table in Base.metadata.sorted_tables if table.name in original])
 
 
 def downgrade():
-    Base.metadata.drop_all(op.get_bind())
+    original = {'users', 'auth_sessions', 'projects', 'memberships', 'api_keys', 'traces', 'spans', 'records'}
+    Base.metadata.drop_all(op.get_bind(), tables=[table for table in Base.metadata.sorted_tables if table.name in original])

@@ -1,0 +1,85 @@
+name: cortex-production
+x-api-environment: &api-environment
+  APP_ENV: production
+  DB_HOST: postgres
+  DB_USER: cortex
+  DB_NAME: cortex
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  AUTO_CREATE_SCHEMA: 'false'
+  COOKIE_SECURE: 'true'
+  CORS_ORIGINS: https://${CORTEX_DOMAIN:?Set CORTEX_DOMAIN}
+  TRUST_PROXY: 'true'
+  ALLOW_SIGNUPS: ${ALLOW_SIGNUPS:-false}
+  RETENTION_DAYS: ${RETENTION_DAYS:-30}
+  RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+  AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
+  MODEL_PRICING_JSON: ${MODEL_PRICING_JSON:-[]}
+  WEBHOOK_ALLOWED_HOSTS: ${WEBHOOK_ALLOWED_HOSTS:-}
+  WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_DB: cortex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U cortex -d cortex]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    restart: unless-stopped
+    environment: *api-environment
+    expose: ['8000']
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  worker:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    command: [python, -m, app.worker]
+    restart: unless-stopped
+    environment: *api-environment
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -m, app.worker, --healthcheck]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+  web:
+    build: {context: ., dockerfile: frontend/Dockerfile}
+    restart: unless-stopped
+    environment: {API_INTERNAL_URL: 'http://api:8000', TRUST_PROXY: 'true'}
+    expose: ['3000']
+    depends_on:
+      api: {condition: service_healthy}
+      worker: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000').then(r=>{if(!r.ok)process.exit(1)})"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CORTEX_DOMAIN: ${CORTEX_DOMAIN:?Set CORTEX_DOMAIN}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web: {condition: service_healthy}
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

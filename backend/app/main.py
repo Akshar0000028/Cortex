@@ -13,10 +13,15 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from fastapi.exceptions import RequestValidationError
+from typing import Literal
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
+from .config import production, origins, signups_allowed, validate_config
+from .locking import lock
 
 from .database import (
     Base,
@@ -38,19 +43,27 @@ from .security import digest, password_hash, redact, verify
 from .services import compare, diagnose, price, span_json, trace_json
 
 log = logging.getLogger('cortex')
+if not log.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter('%(message)s'))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+DUMMY_PASSWORD_HASH = password_hash('unusable-dummy-password')
 
 
 @asynccontextmanager
 async def lifespan(app):
+    validate_config()
     from .pricing import rates
     rates(os.getenv('MODEL_PRICING_JSON', '[]'))
-    if os.getenv('AUTO_CREATE_SCHEMA', 'true') == 'true':
+    if os.getenv('AUTO_CREATE_SCHEMA', 'false' if production() else 'true') == 'true':
         Base.metadata.create_all(engine)
     yield
 
 
 app = FastAPI(title='Cortex', version='0.1.0', lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(','), allow_credentials=True, allow_methods=['GET', 'POST', 'DELETE'], allow_headers=['Content-Type', 'Authorization'])
+app.add_middleware(CORSMiddleware, allow_origins=origins(), allow_credentials=True, allow_methods=['GET', 'POST', 'DELETE'], allow_headers=['Content-Type', 'Authorization'])
 DB = Annotated[DBSession, Depends(db_session)]
 limits = defaultdict(deque)
 
@@ -60,22 +73,47 @@ async def integrity_error(request, exc):
     return JSONResponse(status_code=409, content={'detail': 'Concurrent identifier conflict; retry with the same identifiers'})
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return JSONResponse(status_code=422, content={'detail': [{'loc': list(e['loc']), 'msg': e['msg'], 'type': e['type']} for e in exc.errors()]})
+
+
 @app.middleware('http')
 async def boundaries(request: Request, call_next):
     started = time.monotonic()
     origin = request.headers.get('origin')
-    if request.method in ('POST', 'DELETE') and origin and origin not in os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(','):
-        return Response('Origin rejected', 403)
+    if request.method in ('POST', 'DELETE'):
+        if origin and origin not in origins():
+            return JSONResponse({'detail': 'Origin rejected'}, 403)
+        if production() and request.cookies.get('cortex_session') and not origin:
+            return JSONResponse({'detail': 'Origin required for cookie-authenticated mutations'}, 403)
     # Read the streamed body with a hard cap, including requests without Content-Length.
     if request.method == 'POST':
         chunks, size = [], 0
         async for chunk in request.stream():
             size += len(chunk)
             if size > 2_000_000:
-                return Response('Payload too large', 413)
+                return JSONResponse({'detail': 'Payload too large'}, 413)
             chunks.append(chunk)
         request._body = b''.join(chunks)
-    bucket = digest(request.headers.get('authorization', request.client.host if request.client else 'local'))
+    client_ip = request.client.host if request.client else 'local'
+    if os.getenv('TRUST_PROXY') == 'true':
+        client_ip = request.headers.get('x-cortex-client-ip', client_ip)
+    if production() and request.url.path not in ('/health', '/ready'):
+        from .throttle import shared_allow
+        identity = digest(client_ip + request.headers.get('authorization', ''))
+        budget = int(os.getenv('RATE_LIMIT_PER_MINUTE', '300'))
+        if request.url.path.startswith('/v1/auth/') and request.method == 'POST':
+            identity = digest('auth:' + client_ip)
+            budget = int(os.getenv('AUTH_RATE_LIMIT_PER_MINUTE', '20'))
+        try:
+            ip_allowed = await run_in_threadpool(shared_allow, digest('ip:' + client_ip), int(os.getenv('IP_RATE_LIMIT_PER_MINUTE', '2000')))
+            allowed = ip_allowed and await run_in_threadpool(shared_allow, identity, budget)
+        except Exception:
+            return JSONResponse({'detail': 'Rate-limit service unavailable'}, 503)
+        if not allowed:
+            return JSONResponse({'detail': 'Rate limit exceeded'}, 429, headers={'Retry-After': '60'})
+    bucket = digest(request.headers.get('authorization', client_ip))
     window = limits[bucket]
     stamp = time.monotonic()
     while window and stamp - window[0] > 60:
@@ -83,8 +121,16 @@ async def boundaries(request: Request, call_next):
     if len(window) >= int(os.getenv('RATE_LIMIT_PER_MINUTE', '300')):
         return Response('Rate limit exceeded', 429, headers={'Retry-After': '60'})
     window.append(stamp)
+    if len(limits) > 10000:
+        expired = [k for k, v in limits.items() if not v or stamp - v[-1] > 60]
+        for k in expired:
+            del limits[k]
+        if len(limits) > 10000:
+            limits.clear()
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'same-origin'
     log.info(json.dumps({'method': request.method, 'path': request.url.path, 'status': response.status_code, 'duration_ms': round((time.monotonic() - started) * 1000)}))
     return response
 
@@ -121,6 +167,8 @@ def login_session(db, u, response):
 
 @app.post('/v1/auth/register', status_code=201)
 def register(body: Credentials, response: Response, db: DB):
+    if not signups_allowed():
+        raise HTTPException(403, 'Public registration is disabled; contact the administrator')
     if db.scalar(select(User).where(User.email == body.email.lower())):
         raise HTTPException(409, 'Account already exists')
     u = User(email=body.email.lower(), password=password_hash(body.password))
@@ -132,7 +180,8 @@ def register(body: Credentials, response: Response, db: DB):
 @app.post('/v1/auth/login')
 def login(body: Credentials, response: Response, db: DB):
     u = db.scalar(select(User).where(User.email == body.email.lower()))
-    if not u or not verify(body.password, u.password):
+    valid = verify(body.password, u.password if u else DUMMY_PASSWORD_HASH)
+    if not u or not valid:
         raise HTTPException(401, 'Invalid credentials')
     return login_session(db, u, response)
 
@@ -203,6 +252,7 @@ def revoke(key_id: str, db: DB, u: CurrentUser):
 
 
 def store_batch(db, project_id, body):
+    lock(db, 'ingestion-relationships')
     accepted = 0
     # Preload relationships once per batch instead of querying for every span.
     from sqlalchemy import or_
@@ -232,6 +282,13 @@ def store_batch(db, project_id, body):
             old.status = t.status
             old.data = redact(t.model_dump(mode='json', exclude={'spans'}))
         existing = [s for s in known.values() if s.trace_id == t.id]
+        unique_new = {s.id: s for s in t.spans if s.id not in known}
+        if len(existing) + len(unique_new) > int(os.getenv('MAX_SPANS_PER_TRACE', '10000')):
+            raise HTTPException(413, 'Trace span limit exceeded')
+        stored_bytes = sum(len(json.dumps(s.data, separators=(',', ':')).encode()) for s in existing)
+        incoming_bytes = sum(len(s.model_dump_json().encode()) for s in unique_new.values())
+        if stored_bytes + incoming_bytes > int(os.getenv('MAX_TRACE_BYTES', '2000000')):
+            raise HTTPException(413, 'Trace storage limit exceeded')
         parents = {s.id: s.parent_id for s in existing}
         parents.update({s.id: s.parent_id for s in t.spans})
         for start in parents:
@@ -355,41 +412,8 @@ def analytics(view: str, project_id: str, db: DB, u: CurrentUser, environment: s
         raise HTTPException(404, 'Analytics view not found')
     if not 1 <= days <= 365:
         raise HTTPException(422, 'Invalid days')
-    query = select(Trace).where(Trace.project_id == project_id, Trace.started >= now() - timedelta(days=days))
-    if environment:
-        query = query.where(Trace.environment == environment)
-    ts = list(db.scalars(query))
-    # Recorded replay is a reconstruction, not a new model execution or invoice event.
-    if environment != 'recorded-replay':
-        ts = [t for t in ts if 'recorded-replay' not in t.data.get('tags', [])]
-    ss = list(db.scalars(select(Span).where(Span.trace_id.in_([t.id for t in ts])))) if ts else []
-    grouped = defaultdict(list)
-    for s in ss:
-        grouped[s.trace_id].append(s)
-    rows = [trace_json(t, grouped[t.id]) for t in ts]
-    durations = sorted(t['duration_ms'] for t in rows)
-    def percentile(p):
-        return durations[min(len(durations) - 1, max(0, __import__('math').ceil(len(durations) * p) - 1))] if durations else 0
-    daily = defaultdict(lambda: {'executions': 0, 'errors': 0, 'tokens': 0, 'known_cost': 0.0})
-    models = defaultdict(lambda: {'calls': 0, 'tokens': 0})
-    for t in rows:
-        day = daily[t['started'][:10]]
-        day['executions'] += 1
-        day['errors'] += t['status'] == 'error'
-        day['tokens'] += t['tokens']
-        day['known_cost'] += float(t['cost'] or 0)
-    for s in ss:
-        if s.data.get('model'):
-            models[s.data['model']]['calls'] += 1
-            models[s.data['model']]['tokens'] += s.input_tokens + s.output_tokens
-    return {'executions': len(ts), 'success': sum(t.status == 'success' for t in ts), 'errors': sum(t.status == 'error' for t in ts),
-            'tokens': sum(s.input_tokens + s.output_tokens for s in ss), 'known_cost': str(sum(s.cost for s in ss if s.cost is not None)),
-            'unpriced_spans': sum(s.cost is None for s in ss), 'llm_calls': sum(s.kind == 'llm' for s in ss), 'tool_calls': sum(s.kind == 'tool' for s in ss),
-            'active_agents': len({t.agent for t in ts}), 'average_latency': sum(durations) / len(durations) if durations else 0,
-            'p50': percentile(.5), 'p95': percentile(.95), 'p99': percentile(.99),
-            'series': [{'date': k, **v} for k, v in sorted(daily.items())], 'models': [{'name': k, **v} for k, v in models.items()],
-            'slowest_spans': [span_json(s) for s in sorted(ss, key=lambda s: s.duration_ms, reverse=True)[:10]],
-            'recent_errors': [trace_json(t, grouped[t.id]) for t in ts if t.status == 'error'][:10]}
+    from .analytics import overview
+    return overview(db, project_id, environment, days)
 
 
 @app.get('/v1/agents')
@@ -460,6 +484,13 @@ class EvaluationRequest(BaseModel):
     trace_id: str
     reference: str = Field(min_length=1, max_length=10000)
 
+    @field_validator('reference')
+    @classmethod
+    def nonempty_reference(cls, value):
+        if not value.strip():
+            raise ValueError('Reference must contain words')
+        return value
+
 
 @app.post('/v1/evaluations')
 def evaluate(body: EvaluationRequest, db: DB, u: CurrentUser):
@@ -491,10 +522,12 @@ def dataset(body: DatasetRequest, db: DB, u: CurrentUser):
 @app.get('/v1/evaluations')
 @app.get('/v1/datasets')
 @app.get('/v1/alerts')
-def records(request: Request, project_id: str, db: DB, u: CurrentUser):
+def records(request: Request, project_id: str, db: DB, u: CurrentUser, limit: int = 100, offset: int = 0):
     access(db, u, project_id)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(422, 'Invalid pagination')
     kind = {'evaluations': 'evaluation', 'datasets': 'dataset', 'alerts': 'alert'}[request.url.path.split('/')[-1]]
-    return [{'id': r.id, 'created': r.created.isoformat(), **r.data} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == kind).order_by(Record.created.desc()))]
+    return [{'id': r.id, 'created': r.created.isoformat(), **{k: v for k, v in r.data.items() if k != 'webhook_url'}, 'webhook_configured': bool(r.data.get('webhook_url'))} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == kind).order_by(Record.created.desc()).limit(limit).offset(offset))]
 
 
 @app.post('/v1/projects/{project_id}/demo')
@@ -512,10 +545,21 @@ def seed_demo(project_id: str, db: DB, u: CurrentUser):
 
 class AlertRequest(Name):
     project_id: str
-    metric: str = Field(pattern='^(error_rate|p95|tokens|known_cost)$')
-    threshold: float = Field(ge=0)
+    metric: str = Field(pattern='^(error_rate|p95|tokens|known_cost|evaluation_score|tool_failure_rate)$')
+    threshold: float = Field(ge=0, allow_inf_nan=False)
+    direction: Literal['above', 'below'] = 'above'
+    severity: Literal['info', 'warning', 'error', 'critical'] = 'warning'
+    webhook_url: str | None = Field(default=None, max_length=2048)
     window_days: int = Field(default=1, ge=1, le=30)
     cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+
+    @field_validator('webhook_url')
+    @classmethod
+    def safe_destination(cls, value):
+        if value:
+            from .webhooks import endpoint
+            endpoint(value)
+        return value
 
 
 @app.post('/v1/alerts')
@@ -524,7 +568,7 @@ def create_alert(body: AlertRequest, db: DB, u: CurrentUser):
     r = Record(project_id=body.project_id, kind='alert', data=body.model_dump(exclude={'project_id'}))
     db.add(r)
     db.commit()
-    return {'id': r.id, **r.data}
+    return {'id': r.id, **{k: v for k, v in r.data.items() if k != 'webhook_url'}, 'webhook_configured': bool(r.data.get('webhook_url'))}
 
 
 @app.post('/v1/alerts/{alert_id}/check')
@@ -533,21 +577,23 @@ def check_alert(alert_id: str, db: DB, u: CurrentUser):
     if not r or r.kind != 'alert':
         raise HTTPException(404, 'Alert not found')
     access(db, u, r.project_id, True)
-    metrics = analytics('overview', r.project_id, db, u, days=r.data['window_days'])
-    value = metrics['errors'] / metrics['executions'] if r.data['metric'] == 'error_rate' and metrics['executions'] else 0 if r.data['metric'] == 'error_rate' else float(metrics[r.data['metric']])
-    last = db.scalar(select(Record).where(Record.project_id == r.project_id, Record.kind == 'alert_event').order_by(Record.created.desc()))
-    cooldown = bool(last and last.data.get('alert_id') == r.id and (now() - last.created.replace(tzinfo=UTC)).total_seconds() < r.data['cooldown_minutes'] * 60)
-    triggered = value > r.data['threshold'] and not cooldown
-    if triggered:
-        db.add(Record(project_id=r.project_id, kind='alert_event', data={'alert_id': r.id, 'name': r.data['name'], 'value': value, 'status': 'open'}))
-        db.commit()
-    return {'triggered': triggered, 'value': value, 'cooldown': cooldown}
+    from .alerts import evaluate_rule
+    result = evaluate_rule(db, r)
+    db.commit()
+    return result
 
 
 @app.get('/v1/alert-events')
 def alert_events(project_id: str, db: DB, u: CurrentUser):
     access(db, u, project_id)
-    return [{'id': r.id, **r.data} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == 'alert_event'))]
+    return [{'id': r.id, **r.data} for r in db.scalars(select(Record).where(Record.project_id == project_id, Record.kind == 'alert_event').order_by(Record.created.desc()).limit(100))]
+
+
+@app.get('/v1/jobs')
+def jobs(project_id: str, db: DB, u: CurrentUser):
+    from .database import Job
+    access(db, u, project_id)
+    return [{'id': job.id, 'kind': job.kind, 'status': job.status, 'attempts': job.attempts, 'error': job.last_error, 'created': job.created.isoformat()} for job in db.scalars(select(Job).where(Job.project_id == project_id).order_by(Job.created.desc()).limit(100))]
 
 
 @app.post('/v1/alert-events/{event_id}/acknowledge')
@@ -561,9 +607,22 @@ def acknowledge(event_id: str, db: DB, u: CurrentUser):
     return {'id': r.id, **r.data}
 
 
+@app.post('/v1/alert-events/{event_id}/resolve')
+def resolve_event(event_id: str, db: DB, u: CurrentUser):
+    r = db.get(Record, event_id)
+    if not r or r.kind != 'alert_event':
+        raise HTTPException(404, 'Event not found')
+    access(db, u, r.project_id, True)
+    r.data = {**r.data, 'status': 'resolved', 'resolved_at': now().isoformat()}
+    audit(db, r.project_id, 'alert.resolved', u.id)
+    db.commit()
+    return {'id': r.id, **r.data}
+
+
 @app.get('/v1/events/stream')
 async def events(project_id: str, db: DB, u: CurrentUser):
     access(db, u, project_id)
+    db.rollback()  # Do not hold a database connection for the lifetime of the stream.
     async def stream():
         # Polling-backed SSE works across API processes without an in-memory event bus.
         for _ in range(30):
@@ -579,7 +638,12 @@ def health():
 
 @app.get('/ready')
 def ready(db: DB):
-    db.execute(text('SELECT 1'))
+    try:
+        db.execute(text('SELECT 1'))
+        if production() and db.scalar(text('SELECT version_num FROM alembic_version')) != '0003':
+            raise RuntimeError('Migration required')
+    except Exception as exc:
+        raise HTTPException(503, 'Database or schema is not ready') from exc
     return {'status': 'ready'}
 
 

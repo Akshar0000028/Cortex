@@ -18,6 +18,7 @@ def client():
     app.dependency_overrides[db_session] = override
     limits.clear()
     with TestClient(app) as c:
+        c.factory = factory
         yield c
     app.dependency_overrides.clear()
     engine.dispose()

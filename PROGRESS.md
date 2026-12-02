@@ -57,3 +57,13 @@
 - Executed JavaScript ESLint, 3 Vitest tests and Vite production build successfully. Browser workflow passed from workspace.spec.js in 8.4s (10.7s including runner).
 - Production dependency audit reports zero known advisories. Vite reports a large workspace bundle warning; route-level lazy loading keeps that bundle off the landing page.
 - Backend verification was not repeated because backend source was unchanged; browser tests used the existing running API.
+
+## Production hardening
+- Diagnosed hosted CI: ubuntu-latest advanced to Ubuntu 26.04, unsupported by the pinned Playwright version. Pinned Ubuntu 24.04 and refreshed official Actions releases.
+- Upgraded Vitest to 5.1.2; full npm audit (including development tools) now reports zero known advisories. Python runtime audit also reports no known vulnerabilities.
+- Added production configuration guards, secure proxy headers/CSP, closed-by-default signup and interactive account bootstrap/reset.
+- Added PostgreSQL shared throttling and authentication/IP budgets, transactional ingestion locks, bounded trace storage, SQL-based analytics and migration serialization.
+- Replaced process-local evaluation callbacks with durable leased jobs, atomic results, crash recovery, backoff and worker health checks.
+- Added scheduled alerts, signed allowlisted HTTPS webhooks with DNS pinning/private-IP rejection/no redirects, alert resolution and job status UI.
+- Added automatic retention, production HTTPS Compose/Caddy configuration, backup/restore verification and a daily backup timer template.
+- Local verification so far: 39 tests passed, 3 PostgreSQL tests skipped locally; backend coverage 86%. Frontend lint, 3 tests and production build passed. Hosted PostgreSQL/container/HTTPS/restore verification is the next gate.

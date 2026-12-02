@@ -10,3 +10,12 @@ Build a modular monolith with React/Vite, FastAPI, SQLAlchemy and PostgreSQL. SQ
 6. Launch: landing page, onboarding, documentation and honest verification report.
 
 Each milestone records actual verification and remaining limitations in PROGRESS.md. Advanced services and paid integrations follow a verified core.
+
+## Production hardening follow-up
+
+1. Diagnose and fix hosted browser CI; add PostgreSQL and container integration gates.
+2. Enforce production configuration, secure browser/proxy boundaries, shared throttling and bounded requests.
+3. Make evaluation jobs durable, retryable and transaction-safe; serialize conflicting ingestion and dataset updates.
+4. Add scheduled alerts and SSRF-resistant configured webhooks, retention and tested backup/restore commands.
+5. Supply HTTPS reverse-proxy deployment with explicit domain configuration and durable volumes.
+6. Run local checks, push changes and verify the hosted pipeline, including Docker/PostgreSQL. Report exact residual limits rather than treating a passing build as a production certification.

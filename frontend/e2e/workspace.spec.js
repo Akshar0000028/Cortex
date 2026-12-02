@@ -16,7 +16,7 @@ test('account, project, key, ingestion, inspection, comparison and debugger', as
     const stamp = new Date().toISOString();
     const traceId = crypto.randomUUID();
     const body = { traces: [{ id: traceId, agent: 'e2e-agent', started: stamp, status: 'error', output: 'A local answer', spans: [{ id: crypto.randomUUID(), name: 'lookup', kind: 'tool', started: stamp, duration_ms: 100, status: 'error', error: 'Simulated failure' }] }] };
-    const result = await request.post('http://127.0.0.1:8000/v1/ingest', { headers: { Authorization: `Bearer ${secret}` }, data: body });
+    const result = await request.post('/api/v1/ingest', { headers: { Authorization: `Bearer ${secret}` }, data: body });
     expect(result.ok()).toBeTruthy();
     await page.getByRole('button', { name: 'Traces', exact: true }).click();
     await page.getByRole('row', { name: /Inspect e2e-agent/ }).click();

@@ -21,9 +21,9 @@ class SpanIn(BaseModel):
     started: datetime
     duration_ms: int = Field(ge=0, le=604800000)
     status: Literal['running', 'success', 'error'] = 'success'
-    input_tokens: int = Field(default=0, ge=0)
-    output_tokens: int = Field(default=0, ge=0)
-    cached_tokens: int = Field(default=0, ge=0)
+    input_tokens: int = Field(default=0, ge=0, le=100_000_000)
+    output_tokens: int = Field(default=0, ge=0, le=100_000_000)
+    cached_tokens: int = Field(default=0, ge=0, le=100_000_000)
     model: str | None = None
     provider: str | None = None
     input: object = None

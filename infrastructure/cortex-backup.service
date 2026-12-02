@@ -1,0 +1,10 @@
+[Unit]
+Description=Cortex PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/cortex
+UMask=0077
+ExecStart=/usr/bin/python3 scripts/database_backup.py backup

@@ -1,24 +1,38 @@
 name: cortex-ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   api:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cortex_test
+          POSTGRES_USER: cortex
+          POSTGRES_PASSWORD: ci-ephemeral-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U cortex -d cortex_test" --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://cortex:ci-ephemeral-password@localhost:5432/cortex_test
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install -r backend/requirements.txt -e packages/python-sdk
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with: {python-version: '3.12'}
+      - run: pip install -r backend/requirements-dev.txt -e packages/python-sdk
       - run: python -m ruff check --config pyproject.toml backend packages/python-sdk
-      - run: python -m pytest backend/tests -q
+      - run: coverage run --source=backend/app -m pytest -p no:cacheprovider backend/tests -q
+      - run: coverage report --show-missing --fail-under=80
+      - run: pip-audit -r backend/requirements.txt
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
-      run:
-        working-directory: frontend
+      run: {working-directory: frontend}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -27,21 +41,32 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-  e2e:
-    runs-on: ubuntu-latest
+      - run: npm audit --audit-level=moderate
+  production-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     env:
-      SKIP_BENCHMARK: '1'
+      COMPOSE_ENV_FILE: .runtime/ci.env
+      E2E_BASE_URL: https://localhost
+      E2E_ALLOW_SELF_SIGNED: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: pip install -r backend/requirements.txt -e packages/python-sdk
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v7.2.0
+        with: {node-version: '24'}
+      - run: pip install httpx==0.28.1 -e packages/python-sdk
       - run: npm --prefix frontend ci
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npm --prefix frontend run build
-      - run: python scripts/verify_runtime.py
+      - run: python scripts/write_ci_env.py
+      - run: docker compose --env-file .runtime/ci.env -f docker-compose.production.yml config --quiet
+      - run: docker compose --env-file .runtime/ci.env -f docker-compose.production.yml up --build --wait --wait-timeout 240
+      - run: python scripts/container_smoke.py
+      - run: npm --prefix frontend run test:e2e
+      - run: python scripts/database_backup.py --env-file .runtime/ci.env backup --output .runtime/ci-backup.dump
+      - run: python scripts/database_backup.py --env-file .runtime/ci.env verify --input .runtime/ci-backup.dump
+      - if: failure()
+        run: docker compose --env-file .runtime/ci.env -f docker-compose.production.yml logs --tail 100
+      - if: always()
+        run: docker compose --env-file .runtime/ci.env -f docker-compose.production.yml down --volumes
