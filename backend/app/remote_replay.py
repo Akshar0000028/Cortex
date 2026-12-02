@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, TypeAdapter
 from .database import uid
 from .schemas import TraceIn
-from .webhooks import endpoint, PinnedHTTPS
+from .webhooks import endpoint, PinnedHTTPS, deadline
 
 
 class Adapter(BaseModel):
@@ -44,12 +44,13 @@ def execute(adapter, input, original_id, request_id, configuration, connection_c
         headers['Authorization'] = 'Bearer ' + os.environ[adapter.auth_env]
     connection = connection_class(parts.hostname, address)
     try:
-        connection.request('POST', (parts.path or '/') + ('?' + parts.query if parts.query else ''), body=payload, headers=headers)
-        response = connection.getresponse()
-        body = response.read(1_000_001)
-        if response.status != 200 or len(body) > 1_000_000:
-            raise ValueError('Adapter must return a bounded successful trace; redirects are forbidden')
-        trace = TraceIn.model_validate(json.loads(body)['trace'])
+        with deadline(connection):
+            connection.request('POST', (parts.path or '/') + ('?' + parts.query if parts.query else ''), body=payload, headers=headers)
+            response = connection.getresponse()
+            body = response.read(1_000_001)
+            if response.status != 200 or len(body) > 1_000_000:
+                raise ValueError('Adapter must return a bounded successful trace; redirects are forbidden')
+            trace = TraceIn.model_validate(json.loads(body)['trace'])
     finally:
         connection.close()
     mapping = {span.id: uid() for span in trace.spans}

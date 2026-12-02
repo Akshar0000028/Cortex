@@ -76,3 +76,8 @@
 - Latest local backend verification: 43 passed, 3 PostgreSQL-only tests skipped, 86% coverage. Frontend lint, 3 Vitest tests and production build passed on Vitest 5.1.2.
 - Expanded the browser scenario to include heuristic evaluation and actual local live replay. Final hosted verification is run again for the release changes.
 - Production runbook: docs/production.md; configured adapter protocol: docs/replay-adapters.md. Domain/DNS, server credentials, off-host backup destination and real external adapter accounts are deployment-specific configuration, not fabricated here.
+
+## Release verification
+- Expanded local Playwright scenario passed in 8.1s (11.5s including runner), including evaluation and local live replay, in addition to account/project/key/ingestion/inspection/debugger/diff/themes/mobile/logout/login.
+- Added total HTTP deadlines for webhook/adapter calls in addition to idle socket timeouts, plus a regression test for detached response sockets.
+- CI now cancels superseded runs. The final release is gated on PostgreSQL tests/coverage/audits and the production HTTPS container/backup workflow, not only local SQLite results.

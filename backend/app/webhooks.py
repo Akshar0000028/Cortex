@@ -7,6 +7,8 @@ import json
 import os
 import socket
 import ssl
+from contextlib import contextmanager
+from threading import Timer
 from urllib.parse import urlsplit
 
 
@@ -29,12 +31,34 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         self.address = address
 
     def connect(self):
-        raw = socket.create_connection((self.address, 443), self.timeout)
+        self.sock = socket.create_connection((self.address, 443), self.timeout)
         try:
-            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host, do_handshake_on_connect=False)
+            self._deadline_socket = self.sock
+            self.sock.do_handshake()
         except Exception:
-            raw.close()
+            self.sock.close()
             raise
+
+
+@contextmanager
+def deadline(connection, seconds=15):
+    """Interrupt trickle responses as well as idle sockets; socket timeout alone is insufficient."""
+    def interrupt():
+        sock = getattr(connection, '_deadline_socket', None) or getattr(connection, 'sock', None)
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        connection.close()
+    timer = Timer(seconds, interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
 
 
 def send(url, body, event_id, resolver=socket.getaddrinfo, connection_class=PinnedHTTPS):
@@ -46,11 +70,12 @@ def send(url, body, event_id, resolver=socket.getaddrinfo, connection_class=Pinn
     signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
     connection = connection_class(parts.hostname, address)
     try:
-        connection.request('POST', (parts.path or '/') + ('?' + parts.query if parts.query else ''), body=payload, headers={'Content-Type': 'application/json', 'X-Cortex-Event-ID': event_id, 'X-Cortex-Signature': 'sha256=' + signature})
-        response = connection.getresponse()
-        response.read(4096)
-        if not 200 <= response.status < 300:
-            raise RuntimeError('Webhook returned a non-success status; redirects are forbidden')
+        with deadline(connection):
+            connection.request('POST', (parts.path or '/') + ('?' + parts.query if parts.query else ''), body=payload, headers={'Content-Type': 'application/json', 'X-Cortex-Event-ID': event_id, 'X-Cortex-Signature': 'sha256=' + signature})
+            response = connection.getresponse()
+            response.read(4096)
+            if not 200 <= response.status < 300:
+                raise RuntimeError('Webhook returned a non-success status; redirects are forbidden')
     finally:
         connection.close()
 

@@ -2,6 +2,9 @@ name: cortex-ci
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: cortex-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   api:
     runs-on: ubuntu-24.04

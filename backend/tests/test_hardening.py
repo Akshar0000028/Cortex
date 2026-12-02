@@ -103,3 +103,21 @@ def test_webhook_pins_dns_signs_payload_and_refuses_redirect(monkeypatch):
         send('https://hooks.example.com/events?a=1', {'test': True}, 'event-id', resolved('8.8.8.8'), Connection)
     assert captured[0][1] == '/events?a=1'
     assert captured[0][3]['X-Cortex-Signature'].startswith('sha256=')
+
+
+def test_http_deadline_interrupts_a_connection_even_without_idle_timeout():
+    from threading import Event
+    from app.webhooks import deadline
+    closed = Event()
+    shutdown = Event()
+    class Socket:
+        def shutdown(self, how):
+            shutdown.set()
+    class Connection:
+        _deadline_socket = Socket()
+        sock = None  # HTTPConnection can detach this while a response body is active.
+        def close(self):
+            closed.set()
+    with deadline(Connection(), seconds=.01):
+        assert closed.wait(timeout=1)
+    assert shutdown.is_set()

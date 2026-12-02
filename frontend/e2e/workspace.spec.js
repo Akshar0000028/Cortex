@@ -50,7 +50,7 @@ test('account, project, key, ingestion, inspection, comparison and debugger', as
     await page.getByRole('button', {name:'Run local replay',exact:true}).click();
     const liveReplay=await (await liveReplayResponse).json();
     await expect(page.getByRole('dialog').locator('.drawer-heading code')).toHaveText(liveReplay.trace_id);
-    await expect(page.getByRole('heading',{name:'local-research',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'local-research',level:2,exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Close dialog',exact:true}).click();
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByRole('button', { name: 'Load demo', exact: true }).click();
