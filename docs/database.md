@@ -20,6 +20,8 @@ erDiagram
     }
 ```
 
-`records.kind` distinguishes audits, datasets, evaluations, replay runs, alert rules and alert events. Those features are implemented as project-scoped JSON records rather than a complete normalized schema. Parent IDs deliberately lack a database foreign key to support out-of-order arrival; ingestion validates cross-trace parents and cycles, including late-parent conflicts. Concurrent requests require further locking/serialization hardening before high-volume distributed ingestion.
+`records.kind` distinguishes audits, datasets, evaluations, replay runs, alert rules and alert events. Those features are implemented as project-scoped JSON records rather than a complete normalized schema. Parent IDs deliberately lack a database foreign key to support out-of-order arrival; ingestion validates cross-trace parents and cycles, including late-parent conflicts. PostgreSQL ingestion uses transaction advisory locking to prevent concurrent cross-trace relationship races. Durable jobs use leases/row locks, and rate counters use atomic UPSERTs.
 
 Migrate from `backend` with `python -m alembic upgrade head`. Revision 0001 bootstraps the current metadata. Future schema changes should use explicit migrations rather than modifying 0001 or relying on `create_all`. Production Compose disables automatic schema creation.
+
+Revision 0003 adds durable jobs, shared rate buckets and worker heartbeat. Migration application is serialized with a PostgreSQL session advisory lock; production readiness checks the migration head.

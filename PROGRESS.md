@@ -67,3 +67,12 @@
 - Added scheduled alerts, signed allowlisted HTTPS webhooks with DNS pinning/private-IP rejection/no redirects, alert resolution and job status UI.
 - Added automatic retention, production HTTPS Compose/Caddy configuration, backup/restore verification and a daily backup timer template.
 - Local verification so far: 39 tests passed, 3 PostgreSQL tests skipped locally; backend coverage 86%. Frontend lint, 3 tests and production build passed. Hosted PostgreSQL/container/HTTPS/restore verification is the next gate.
+
+## Production stack verified
+- Hosted CI exposed an Alembic console-entry import failure inside the container. Fixed Python module startup, explicit migration paths and graceful exec-based Uvicorn startup; validated root-directory migrations too.
+- All jobs passed for commit e3b3d22: real PostgreSQL concurrency/shared-limit tests, full frontend checks, HTTPS Docker startup, secure session cookies, SDK ingestion, SQL analytics, queued evaluation recovery across API/worker restarts, Playwright and database backup/restore verification.
+- Added configured public-HTTPS replay adapters, DNS pinning, optional environment-held authentication, explicit owner/admin side-effect authorization, persisted request IDs and unknown-outcome protection. No arbitrary code execution or automatic external retries.
+- Added replay UI confirmation and bounded JSON configuration. Contract/authorization/idempotency tests pass locally; real agent endpoints still require operator configuration and staging verification.
+- Latest local backend verification: 43 passed, 3 PostgreSQL-only tests skipped, 86% coverage. Frontend lint, 3 Vitest tests and production build passed on Vitest 5.1.2.
+- Expanded the browser scenario to include heuristic evaluation and actual local live replay. Final hosted verification is run again for the release changes.
+- Production runbook: docs/production.md; configured adapter protocol: docs/replay-adapters.md. Domain/DNS, server credentials, off-host backup destination and real external adapter accounts are deployment-specific configuration, not fabricated here.

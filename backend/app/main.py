@@ -453,6 +453,22 @@ class ReplayRequest(BaseModel):
     mode: str = 'recorded'
     adapter: str | None = None
     input: str | None = Field(default=None, max_length=10000)
+    request_id: str | None = Field(default=None, min_length=8, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
+    authorize_side_effects: bool = False
+    configuration: dict = Field(default_factory=dict)
+
+    @field_validator('configuration')
+    @classmethod
+    def bounded_configuration(cls, value):
+        if len(json.dumps(value, allow_nan=False).encode()) > 50000:
+            raise ValueError('Replay configuration is too large')
+        return value
+
+
+@app.get('/v1/replay-adapters')
+def replay_adapters(u: CurrentUser):
+    from .remote_replay import registry
+    return [{'name': a.name, 'side_effecting': a.side_effecting} for a in registry().values()]
 
 
 @app.post('/v1/traces/{trace_id}/replay')
@@ -461,7 +477,38 @@ def replay(trace_id: str, body: ReplayRequest, db: DB, u: CurrentUser):
     access(db, u, t.project_id, True)
     if body.mode == 'live':
         if body.adapter not in ('local-research', 'local-rag', 'local-support'):
-            raise HTTPException(422, 'Choose an allowlisted local adapter; arbitrary or side-effecting replay is unavailable')
+            from .remote_replay import registry, execute as execute_remote
+            adapter = registry().get(body.adapter)
+            if not adapter or not body.request_id:
+                raise HTTPException(422, 'Choose a configured adapter and supply a unique request_id')
+            if adapter.side_effecting and (not body.authorize_side_effects or access(db, u, t.project_id).role not in ('owner', 'admin')):
+                raise HTTPException(403, 'Side-effecting replay requires explicit owner/admin authorization')
+            from uuid import uuid5, NAMESPACE_URL
+            replay_id = str(uuid5(NAMESPACE_URL, f'cortex-replay:{t.project_id}:{body.request_id}'))
+            fingerprint = digest(json.dumps({'trace': trace_id, 'adapter': body.adapter, 'input': body.input, 'configuration': body.configuration}, sort_keys=True))
+            lock(db, 'remote-replay:' + replay_id)
+            previous = db.get(Record, replay_id)
+            if previous:
+                if previous.data.get('fingerprint') != fingerprint:
+                    raise HTTPException(409, 'Request ID already belongs to different replay inputs')
+                if previous.data.get('trace_id'):
+                    return {'trace_id': previous.data['trace_id'], 'mode': 'live-remote', 'reused': True}
+                raise HTTPException(409, 'Replay is running or its external outcome is unknown; it will not be repeated automatically')
+            run = Record(id=replay_id, project_id=t.project_id, kind='replay', data={'original': trace_id, 'mode': 'live-remote', 'adapter': adapter.name, 'status': 'running', 'fingerprint': fingerprint})
+            db.add(run)
+            db.commit()
+            try:
+                data = execute_remote(adapter, body.input if body.input is not None else str(t.data.get('input', '')), trace_id, body.request_id, body.configuration)
+                store_batch(db, t.project_id, Batch.model_validate({'traces': [data]}))
+                run.data = {**run.data, 'trace_id': data['id'], 'status': 'completed'}
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                run = db.get(Record, replay_id)
+                run.data = {**run.data, 'status': 'unknown', 'error': type(exc).__name__}
+                db.commit()
+                raise HTTPException(502, 'Adapter failed; external effects may have occurred. Inspect the adapter before retrying with a new request ID.') from exc
+            return {'trace_id': data['id'], 'mode': 'live-remote', 'adapter': adapter.name}
         from .replay import execute
         data = execute(body.adapter, body.input if body.input is not None else str(t.data.get('input', '')))
         data['tags'].append(f'original:{trace_id}')

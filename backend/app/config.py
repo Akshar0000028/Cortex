@@ -12,6 +12,8 @@ def origins():
 
 
 def validate_config():
+    from .remote_replay import registry
+    registry()
     if not production():
         return
     if not os.getenv('DATABASE_URL', '').startswith('postgresql') and not os.getenv('DB_HOST'):

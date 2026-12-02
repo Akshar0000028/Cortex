@@ -1,56 +1,37 @@
-# Implementation report — 2 December 2026
+# Cortex implementation and production-readiness report
 
-Cortex now has a functional, tested local observability workflow. This is a substantial core implementation, **not completion of every feature in the original production roadmap**. No deployment, hosted Git repository or package publication has been performed.
+The supported self-hosted deployment is React/JavaScript/Vite, FastAPI, PostgreSQL, a durable worker and Caddy HTTPS. The code is published at https://github.com/Akshar0000028/Cortex. No public application host or paid infrastructure has been deployed automatically.
 
-## Implemented product
+## Implemented
 
-- Account registration, login/logout, expiring cookie sessions, organizations, project switching and owner-managed admin/developer/viewer project roles.
-- Project-scoped, hashed, ingestion-only API keys with one-time secret display, creation and revocation. Rotation uses replacement followed by revocation.
-- Authenticated transactional batch ingestion with validation, recursive redaction, size/rate limits, idempotency, cycle detection, out-of-order spans, batch isolation and UTC normalization.
-- Python SDK: sync/async decorators, context managers, contextvars, nested spans, exception capture, sampling, bounded background batching/retries, flush/shutdown and capture controls. Secondary TypeScript batch exporter.
-- Explicit non-streaming OpenAI and LangGraph invocation adapters, plus an OTLP/HTTP JSON receiver. Provider integrations have contract tests, not live-account certification.
-- React dark/light dashboard, responsive navigation, project/environment/time controls, command palette, telemetry charts and latency/model/cost summaries.
-- Paginated/searchable trace explorer, column visibility, tree/waterfall, interactive graph, payload/error inspector, JSON export and deep links.
-- Evidence-linked deterministic debugger, structural trace diff, reference-overlap evaluation, dataset versions and in-process background evaluation batches.
-- Recorded replay with remapped IDs, original references and default analytics exclusion. Fresh live replay is limited to three deterministic local adapters; no external effects are performed.
-- Manual alert threshold checks, cooldowns, stored events and acknowledgment API. Retention dry-run/apply utility.
-- Dockerfiles, Compose with PostgreSQL, Alembic migrations, health/readiness checks, CI configuration, deterministic agents, documentation, load-test script and actual application screenshots.
+- Accounts, expiring secure sessions, organizations, project roles, scoped hashed ingestion keys, account bootstrap/reset and session revocation.
+- Transactional/idempotent ingestion, redaction, timezone validation, bounded payloads/storage, out-of-order relationships and PostgreSQL concurrency locks.
+- Python sync/async SDK, explicit OpenAI/LangGraph adapters, OTLP/HTTP JSON and a secondary TypeScript exporter.
+- React dashboard, SQL analytics, tree/waterfall/graph, span inspector, exports, deep links, themes, command palette and polling-backed SSE.
+- Evidence-linked diagnostics, structural diff, deterministic reference evaluations, versioned datasets and durable leased/retryable jobs.
+- Recorded replay, deterministic local live replay and operator-configured HTTPS agent adapters with side-effect authorization, request fingerprinting/idempotency and unknown-outcome protection.
+- Scheduled alerts, six metrics, cooldown/severity, signed allowlisted webhooks, retry/job history, acknowledgment/resolution and automatic retention.
+- Production-only configuration guards, shared PostgreSQL request/auth/IP limits, private service networking, proxy header control, CSP, secure cookies and HTTPS termination.
+- Container migrations, health checks, worker heartbeat, restart recovery, backup checksums, scratch-database restore verification and daily backup timer templates.
 
-## Repository and architecture
+## Verification
 
-`frontend`: React/Vite application, Radix/shadcn-style components, TanStack Query/Table, Recharts and React Flow. `backend/app`: FastAPI routes, SQLAlchemy models, schemas, security, pricing, diagnostics, replay, evaluation and OTLP modules. `packages`: Python and TypeScript SDKs. `examples`: deterministic agents. `scripts`: checks, benchmarks and maintenance. `docs`: architecture, database, API, SDK, security, deployment, evaluation and contribution guides.
+Local backend: 43 tests passed, three PostgreSQL-only tests skipped locally, 86% statement coverage. Local frontend: ESLint, three Vitest tests and Vite production build passed. Full npm and Python runtime dependency audits reported no known vulnerabilities at verification time.
 
-The initial architecture is a modular monolith. PostgreSQL is the container database; SQLite supports native development/tests. API keys derive tenant scope on the server. Analysis operates on stored telemetry. Redis, ClickHouse and object storage are deliberately absent until measurements justify them. Dataset/evaluation/replay/alert/audit persistence uses project-scoped JSON records; the full normalized schema is not implemented.
+Hosted CI is pinned to Ubuntu 24.04 after diagnosing Playwright incompatibility with the newer ubuntu-latest image. The production pipeline passed for e3b3d22: PostgreSQL concurrency tests, HTTPS container startup, secure cookies, real SDK ingestion, SQL analytics, evaluation recovery after API/worker restart, Playwright workflows, pg_dump backup and pg_restore into a scratch database. Release changes additionally test configured replay contracts and expand the browser scenario to evaluate and execute local replay. See the latest [CI run](https://github.com/Akshar0000028/Cortex/actions) for the exact release SHA/status.
 
-## Setup
+The development host has no Docker; Docker/PostgreSQL verification is performed on the hosted Linux runner. The supported images target Python 3.12 and Node 24. Real DNS/public certificate issuance is host-specific; CI uses explicitly permitted localhost certificates, while real clients must verify TLS.
 
-Copy `.env.example` to `.env`, replace POSTGRES_PASSWORD, then run `docker compose up --build`. Open http://localhost:3000 and create an account/project/key. API docs are at http://localhost:8000/docs.
+## Run and deploy
 
-Native startup commands and SDK examples are in [README](../README.md). Run `python scripts/verify.py` for static/unit/build checks. With a production web build and Playwright Chromium installed, `python scripts/verify_runtime.py` owns temporary local servers, runs browser workflows and benchmarks, and stops them afterward.
+Local commands are in README.md. Production instructions are in docs/production.md. Set POSTGRES_PASSWORD and CORTEX_DOMAIN in a private .env; start docker-compose.production.yml; bootstrap an account interactively. Use https://YOUR_DOMAIN/api as the SDK endpoint. Keep public registration disabled unless intentionally enabled.
 
-## Executed verification
+Configure model pricing, retention, backup transfer, monitoring, webhook hosts/signing secrets and any external replay endpoints. Webhook receivers must deduplicate event IDs. External agent adapters must honor the documented idempotency protocol and be tested by the operator before enabling side effects.
 
-- **21 backend/SDK tests passed**, covering authentication, project/organization isolation, role restrictions, keys, ingestion/deduplication, out-of-order and cross-trace relationships, cycles, atomic rollback, timezone normalization, async SDK context, exporter failure, redaction, pricing, analytics, diagnostics, comparison, evaluations/versions/batches, alerts, OTLP and replay restrictions.
-- **3 Vitest tests passed**; Ruff, ESLint and the frontend production build passed. Strict TypeScript was checked before the later user-requested migration to JavaScript.
-- **Playwright: 1 end-to-end scenario passed**, exercising account creation, project/key creation, real HTTP ingestion, explorer/span inspection, debugger, recorded replay, comparison, demo loading, theme/mobile screenshots, logout and login.
-- The initial Next.js implementation had zero known production npm advisories after updating Next.js to 16.4.6 and Zod to 4.6.7. Next.js has since been removed in the user-requested React/Vite migration; see PROGRESS.md for the latest audit and verification. Python dependency auditing was not executed.
-- Alembic migration commands and native HTTP readiness checks executed successfully. Docker/Compose and PostgreSQL runtime integration were **not executed** because Docker is unavailable on the host. CI configuration is supplied but has not run on GitHub.
-- Final verification host: Windows 11 build 26200, Python 3.12.6, final elevated Node profile 26.13.1. Earlier checks also used Node 24.11.0. Containers target Node 24 and Python 3.12. Coverage is unmeasured because the coverage module is unavailable.
+## Scope and limits
 
-## Measured benchmark
+This is readiness for the documented self-hosted core, not a security certification or an unlimited-scale SLA. Remaining product scope includes full organization invitation administration, normalized evaluation entities, LLM judges, automatic provider node/stream instrumentation, OTLP protobuf, richer evaluation comparison and a million-span capacity test.
 
-Sequential loopback HTTP ingestion into SQLite, 20 batches × 50 spans, 1,000 spans total, 12 logical CPUs: before relationship preloading **450.98 spans/s** (request P95 125.42 ms); afterward **897.18 spans/s** (1.115 s total, request P50 59.14 ms, P95 66.42 ms). These are two small local runs, not a controlled production comparison or a million-span result. The 1,000 spans/s target remains unmet. Other performance/coverage targets are unmeasured. See [benchmarks](benchmarks.md).
+Generic project-scoped JSON records remain for evaluations/datasets/alerts/audits. Latency percentiles load one duration per selected trace; repeated identical sibling spans can align ambiguously in diff. The SDK exports completed roots and does not track detached tasks after their root returns. Secret redaction is a baseline, not complete DLP. Payload/disk encryption and encrypted off-host backups are operator responsibilities.
 
-## Remaining scope and production limitations
-
-- Full normalized domain schema, organization membership/invitation lifecycle, password reset, signup restrictions and PostgreSQL row-level security.
-- Concurrency hardening for duplicate ingestion, late parents and dataset version numbers across multiple API processes; distributed/bounded rate limiting and durable background job retries.
-- SQL-based high-volume analytics, retention of auxiliary records, large-payload storage and comprehensive audit/event administration.
-- Automatic provider node/stream instrumentation, Anthropic adapter and OTLP protobuf/metrics/logs/events/links.
-- Additional evaluation criteria, custom/LLM judges, durable queues, evaluation score diffing and richer batch/version UI.
-- Authorized external live replay adapters, modified model/prompt execution and side-effect authorization workflows. Arbitrary replay remains deliberately unsupported.
-- Scheduled alerts, webhook/Slack/email delivery, SSRF-tested webhook policy, evaluation/tool-failure alert criteria and full alert resolution UI.
-- Playground, advanced trace/tag/date/column sorting controls, full agent/session detail pages and long-lived in-progress telemetry streaming. The API supports additional filters/sorting beyond the current UI.
-- Million-span PostgreSQL load tests, measured SDK/analytics latency, coverage target, complete browser accessibility audit and verified container deployment.
-
-Before external use: verify Compose/PostgreSQL, terminate HTTPS, enable secure cookies, configure an exact origin allowlist and historical model prices, establish backup/retention policy, audit dependencies, lock down signup and validate concurrency/load behavior. Do not interpret heuristic evaluations or diagnostic observations as verified facts.
+Earlier local benchmarks measured 897 spans/s across 1,000 SQLite spans before production hardening. They are not current PostgreSQL throughput claims. Capacity and rate limits must be measured on the deployment host; no million-span or 1,000 spans/s production target is claimed achieved.

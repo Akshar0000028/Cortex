@@ -2,7 +2,7 @@
 
 **Complete visibility into every AI agent execution.**
 
-Cortex is a self-hosted agent observability application built with React, Vite, FastAPI and SQLAlchemy. The implemented vertical slice connects account creation, project keys, Python instrumentation, persistent traces and a functional inspection dashboard. This repository is an initial engineering implementation, not a claim that every launch requirement is complete.
+Cortex is a self-hosted agent observability application built with React, Vite, FastAPI and PostgreSQL. It connects account creation, project keys, Python instrumentation, persistent traces and an inspection dashboard, with durable jobs and a tested HTTPS deployment stack. Supported capabilities and capacity limits are documented; this is not a claim that every advanced roadmap feature is complete.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ Open **http://localhost:3000** and create an account. Create a project, create a
 For native development (SQLite fallback):
 
 ```bash
-python -m pip install -r backend/requirements.txt -e packages/python-sdk
+python -m pip install -r backend/requirements-dev.txt -e packages/python-sdk
 cd backend
 python -m alembic upgrade head
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -34,6 +34,19 @@ npm run dev
 ```
 
 Windows PowerShell may require `npm.cmd` instead of `npm`. Set `DATABASE_URL` before migration and API startup to use PostgreSQL. Never use SQLite performance measurements as PostgreSQL results.
+
+Run `python -m app.worker` from `backend` in another terminal for queued evaluations, scheduled alerts and retention. Docker Compose starts the worker automatically.
+
+## Production deployment
+
+Follow [the production guide](docs/production.md). Set POSTGRES_PASSWORD and CORTEX_DOMAIN in a private `.env`, point the domain to your host, then run:
+
+```bash
+docker compose -f docker-compose.production.yml up --build -d --wait
+docker compose -f docker-compose.production.yml exec api python -m app.manage create-user --email you@example.com
+```
+
+Caddy handles HTTPS; only ports 80/443 are public. Production startup requires PostgreSQL, secure cookies and exact HTTPS origins. Public registration defaults off. The account command prompts for its password. Use `https://YOUR_DOMAIN/api` as the SDK endpoint. Backups, restore drills, operator-configured webhooks and replay adapters are covered in the guide.
 
 ## Instrument an agent
 
@@ -70,13 +83,13 @@ PowerShell: `$env:CORTEX_API_KEY='YOUR_KEY'`. The support failure is intentional
 ## Implemented
 
 - Registration, login/logout, expiring HttpOnly sessions, scrypt password hashes, organizations, owner-managed project roles and hashed ingestion API keys.
-- Transactional batch ingestion, replayed-batch deduplication, recursive redaction, request limits, process-local rate limiting, cycle checks and out-of-order parent handling.
+- Transactional batch ingestion, replayed-batch deduplication, recursive redaction, bounded storage, PostgreSQL shared rate limiting, cycle checks and serialized out-of-order relationships.
 - Server-paginated trace explorer, status/environment/search filters, column visibility, export and deep links.
 - Nested execution tree and waterfall, interactive React Flow graph, span input/output/error/metadata inspection.
 - Stored-telemetry dashboards, token counts, nearest-rank latency percentiles, explicit unpriced states and decimal historical pricing.
 - Polling-backed SSE with reconnect and independent polling fallback.
-- Evidence-linked deterministic diagnostics, structural trace comparison, heuristic reference evaluations, versioned datasets with background batches, recorded replay and allowlisted local live replay.
-- Manual threshold alert checks, cooldowns, persisted alert events and acknowledgment API.
+- Evidence-linked deterministic diagnostics, structural trace comparison, heuristic reference evaluations, versioned datasets with durable leased jobs, recorded/local replay and configured HTTPS agent replay with side-effect authorization and idempotency guards.
+- Scheduled threshold alert checks, cooldowns, history, acknowledgment/resolution, signed SSRF-resistant webhooks and retry status.
 - Installable Python SDK with sync/async decorators, contextvars, sampling, bounded background export, retries, flush and redaction. Explicit OpenAI/LangGraph invocation adapters, OTLP/HTTP JSON receiver and secondary TypeScript batch exporter.
 - Dark/light interface, responsive navigation, command palette, loading, error and empty states.
 
@@ -93,7 +106,7 @@ flowchart LR
     Analytics --> API
 ```
 
-`backend` owns authentication, authorization, ingestion and analysis. `frontend/src` contains React Router pages, JSX components, JavaScript API helpers and CSS styles. Vite serves development builds; server.mjs serves production assets with an API proxy. `packages/python-sdk` and `packages/typescript-sdk` hold instrumentation clients. `examples`, `scripts`, `docs`, and `.github/workflows` hold demos, maintenance/benchmarks, documentation and CI. Redis is deliberately absent: the core works synchronously before introducing distributed queues.
+`backend` owns authentication, authorization, ingestion and analysis. `frontend/src` contains React Router pages, JSX components, JavaScript API helpers and CSS styles. Vite serves development builds; server.mjs serves production assets with an API proxy. A separate worker consumes durable PostgreSQL jobs, checks alerts and applies retention. `packages` holds SDKs; `scripts` holds verification and backups; `infrastructure` holds HTTPS/backup scheduling. Redis is unnecessary for the initial leased SQL queue.
 
 ## Verification
 
@@ -116,7 +129,7 @@ See [PROGRESS.md](PROGRESS.md) for executed results, [benchmarks](docs/benchmark
 
 ## Known limitations and next work
 
-This is a working core, not a production certification. Remaining work includes full organization membership administration, production-scale SQL analytics, distributed rate limits, fully normalized evaluation entities, durable background jobs, automatic provider node instrumentation, OTLP protobuf support, externally configured side-effect-authorized replay adapters, LLM judges, webhook delivery and a million-span benchmark. The current implementation uses generic project-scoped records for datasets, evaluation results, alerts, replay runs and audits. It does not implement all normalized entities from the requested roadmap. See the implementation report for the current exact scope.
+Remaining product work includes full organization invitation/membership administration, fully normalized evaluation entities, automatic provider node instrumentation, OTLP protobuf support, LLM judges and a million-span capacity benchmark. The current implementation uses project-scoped JSON records for datasets, evaluations, alerts, replays and audits. External adapters and webhook destinations must be explicitly configured and tested by the operator. See the production guide and implementation report for exact scope and verification.
 
 ## Actual application
 

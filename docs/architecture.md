@@ -22,7 +22,7 @@ sequenceDiagram
     I-->>W: Stored telemetry
 ```
 
-The SDK currently exports completed root traces; streaming unfinished spans is not implemented. SSE sends refresh notifications rather than raw payloads every two seconds. Database-backed queries work across API processes, but rate limits remain process-local.
+The SDK exports completed root traces; streaming unfinished spans is not implemented. SSE sends refresh notifications every two seconds and releases the initial database transaction. Production rate limits are shared PostgreSQL counters. SQL analytics avoids loading all payloads in a time window, though percentile calculation still loads one duration per selected trace. A durable leased worker processes evaluations/webhooks and runs scheduled alerts/retention.
 
 ```mermaid
 flowchart TD

@@ -10,4 +10,6 @@ The initial implementation used per-span ORM queries. Whole-window in-memory agg
 
 After replacing per-span relationship queries with batch preloading, a repeat with the same local workload measured **897.18 spans/s**, **1.115 s** elapsed, request P50 **59.14 ms** and P95 **66.42 ms**. This remains below the target; the two runs are small sequential samples, not a controlled production performance study. Whole-window in-memory aggregation remains a scaling limit.
 
+These measurements precede production hardening and are not throughput claims for the current release. Analytics now aggregates counts/cost/tokens in SQL and loads bounded payload details; percentile calculation still loads one duration per trace. Shared throttling, locking and storage budgets change throughput and must be included in a PostgreSQL capacity test on the target host.
+
 `scripts/load-test.js` provides a k6 constant-arrival workload targeting 20 batches/s × 50 spans for one minute. It has not been executed here. Use an isolated project, configure the API rate limit for the test, and run `k6 run scripts/load-test.js` with CORTEX_ENDPOINT and CORTEX_API_KEY in the environment. A million-span test and hardware/resource profiling are still required.

@@ -10,9 +10,9 @@ import ssl
 from urllib.parse import urlsplit
 
 
-def endpoint(url, resolver=socket.getaddrinfo):
+def endpoint(url, resolver=socket.getaddrinfo, allowed_env='WEBHOOK_ALLOWED_HOSTS'):
     parts = urlsplit(url)
-    allowed = {host.strip().lower() for host in os.getenv('WEBHOOK_ALLOWED_HOSTS', '').split(',') if host.strip()}
+    allowed = {host.strip().lower() for host in os.getenv(allowed_env, '').split(',') if host.strip()}
     if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password or parts.fragment or parts.port not in (None, 443):
         raise ValueError('Webhook must be HTTPS on port 443 without credentials or fragments')
     if parts.hostname.lower() not in allowed:
