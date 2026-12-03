@@ -5,3 +5,5 @@
 .light .kind{color:#66499b;background:#f0ecf8;border-color:#d7cbed}
 .light .green{color:#158465}
 .resource-actions{display:flex;gap:8px;flex-wrap:wrap}
+:root{--bg:#0d211a;--surface:#132d23;--surface2:#1b382b;--border:#2a4435;--text:#eaf3e9;--muted:#a2b7a6;--accent:#a6e3bf;--green:#a4dfb6}
+.modal{border-radius:16px}.modal .button.primary{background:#b0e3be;border-color:#b0e3be;color:#173d25}.modal .kind{color:#aed7b0;background:#8cb58c18;border-color:#8cb58c44}.modal .tab.active{color:#b0e3be;border-color:#b0e3be}.modal .span-row.selected{background:#92bf9110}.docs .button.primary{background:#b0e3be;border-color:#b0e3be;color:#173d25}

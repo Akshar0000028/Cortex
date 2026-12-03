@@ -81,3 +81,32 @@
 - Expanded local Playwright scenario passed in 8.1s (11.5s including runner), including evaluation and local live replay, in addition to account/project/key/ingestion/inspection/debugger/diff/themes/mobile/logout/login.
 - Added total HTTP deadlines for webhook/adapter calls in addition to idle socket timeouts, plus a regression test for detached response sockets.
 - CI now cancels superseded runs. The final release is gated on PostgreSQL tests/coverage/audits and the production HTTPS container/backup workflow, not only local SQLite results.
+
+## User workflow verification - 2026-12-03
+- Executed backend suite: 44 passed, 3 PostgreSQL-only tests skipped. Pytest could not write its existing cache due to filesystem permissions; tests completed successfully.
+- Ruff passed. Frontend ESLint, 3 Vitest tests, and Vite production build passed. Vite retains a workspace chunk warning (695.58 kB minified).
+- Ran production frontend server and API against an isolated SQLite runtime-user-test.db; launcher stopped both servers after verification.
+- Both Playwright scenarios passed (22.6 seconds total): existing account/project/key/ingestion/inspection/evaluation/diagnosis/replay/comparison/demo/theme/logout/login flow plus new exploratory user checks.
+- New exploratory coverage: invalid login, initial project/trace empty states, disabled pagination, invalid dataset JSON shape and recovery, create/hide/revoke key, rejected ingestion using a revoked key, resource navigation, simulated API outage display, mobile controls and uncaught browser exceptions.
+- Inspected exploratory mobile screenshot; error feedback and controls are visible at 390px width. Existing workflow also refreshed dark/light/inspector/mobile screenshots.
+- Initial revocation probe used an invalid empty batch and returned validation 422; corrected the test to submit a valid trace, then verified authentication rejection. No application code changed.
+- PostgreSQL/container/HTTPS deployment, real external adapters, and load capacity were not reverified in this local run. Docker is unavailable on this host.
+
+## PostgreSQL verification follow-up
+- Replaced the SQLite runtime verification with an isolated, password-protected PostgreSQL 17.11 instance bound to loopback. Existing PostgreSQL service was not modified.
+- Installed the project-pinned psycopg[binary] 3.3.3 driver in the local Python environment.
+- Applied Alembic migrations to a fresh cortex_browser_test database with AUTO_CREATE_SCHEMA=false.
+- Full backend suite: 47 passed in 11.28 seconds, zero skips. The three PostgreSQL integration tests exercised concurrent ingestion deduplication, worker job leasing and atomic shared rate limits. Ordinary unit fixtures still use their explicit in-memory SQLite database.
+- Both real-browser scenarios passed against the PostgreSQL-backed API in 24.9 seconds, including the complete workspace workflow and exploratory user validation/error/revocation/mobile checks.
+- Initial Windows output-capture issues required launcher retries; final explicit captured run exited successfully. All owned runtime servers stopped cleanly afterward.
+- No application code changes were required. Docker/HTTPS deployment and real external integrations were not tested in this follow-up.
+
+## Reference-inspired frontend redesign - 2026-12-04
+- Used the REA skill and capture_browser_scenario to inspect https://metrivo.framer.website/ in Chrome. Retained reference evidence: ev_df9986506e9fbecb56e0563ff3ed6ded0ca388532a802f88a691d04fcca05413. Observed forest/mint palette, floating white navigation, centered hero, converging flow illustration, product preview and workflow-led sections; adapted these to Cortex rather than copying customer/pricing claims.
+- Rebuilt the public landing in React/JSX and Vite with responsive navigation, an interactive illustrative product preview, workflow/capability sections, SDK example and expandable FAQs. All account CTAs open the existing real workspace.
+- Added lazy-loaded Three.js execution-flow visualization with moving particles, pointer response, pause control, reduced-motion support, offscreen rendering suppression, WebGL fallback and resource cleanup.
+- Refreshed authentication, dark/light workspaces, charts, controls and resource views in the same forest/mint style while preserving API calls and evaluation/replay behavior. Preview data is explicitly illustrative; authenticated data remains API-backed.
+- Added landing browser coverage for preview tabs, FAQ, animation controls, mobile menu, viewport overflow and workspace navigation.
+- Verification: Ruff passed; frontend ESLint, 3 Vitest tests and production build passed. PostgreSQL 17.11 migration succeeded with automatic schema creation disabled; backend suite 47 passed in 9.27s with zero skips. All 3 Playwright scenarios passed in 25.3s against PostgreSQL, including complete account/ingestion/evaluation/replay and exploratory validation/error/revocation flows.
+- Inspected desktop/mobile landing and refreshed workspace screenshots. Corrected Windows text encoding and final-section icon alignment found during visual QA. Confirmed Three.js canvas renders in Chromium.
+- Remaining build warnings: separate workspace (~695 kB minified) and lazy Three.js (~528 kB) chunks exceed Vite's 500 kB threshold. Docker/HTTPS and real external adapters were not reverified. No deployment performed. Temporary verification servers stopped.

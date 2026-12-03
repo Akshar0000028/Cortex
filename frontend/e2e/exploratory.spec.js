@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test';
+
+test('user exploration: empty states, validation, navigation, revocation and errors', async ({ page, request }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Start observing' }).click();
+  await page.getByLabel('Email', { exact: true }).fill(`missing-${Date.now()}@example.com`);
+  await page.getByLabel('Password', { exact: true }).fill('exploratory-passphrase');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.auth-card .error')).toBeVisible();
+  await page.getByText('New to Cortex? Create an account').click();
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your first project starts here' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await page.getByLabel('Project name').fill('Exploratory project');
+  await page.getByRole('dialog').getByRole('button', { name: 'Create project', exact: true }).click();
+  await page.getByRole('button', { name: 'Traces', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'No executions yet' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Datasets', exact: true }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Reference set');
+  await page.getByLabel('Items (JSON array)').fill('{}');
+  await page.getByRole('button', { name: 'Create dataset' }).click();
+  await expect(page.getByRole('alert')).toContainText('Items must be a JSON array');
+  await page.getByLabel('Items (JSON array)').fill('[]');
+  await page.getByRole('button', { name: 'Create dataset' }).click();
+  await expect(page.locator('.resource-row')).toContainText('Reference set');
+  await page.getByRole('button', { name: 'API Keys', exact: true }).click();
+  await page.getByLabel('Key name').fill('Disposable');
+  await page.getByRole('button', { name: 'Create key', exact: true }).click();
+  const secret = await page.locator('.secret-box code').innerText();
+  await page.getByRole('button', { name: 'I saved it' }).click();
+  await expect(page.locator('.secret-box')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await expect(page.locator('.resource-row')).toContainText('Revoked');
+  const revoked = await request.post('/api/v1/ingest', { headers: { Authorization: `Bearer ${secret}` }, data: { traces: [{ id: crypto.randomUUID(), agent: 'revoked-key-probe', started: new Date().toISOString(), status: 'success', spans: [] }] } });
+  expect([401, 403]).toContain(revoked.status());
+  for (const name of ['Agents', 'Sessions', 'Evaluations', 'Alerts', 'Cost Analytics', 'Performance', 'Integrations', 'Settings', 'Live Monitor']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.locator('.page-heading h1')).toContainText(name);
+  }
+  await page.getByRole('button', { name: 'Traces', exact: true }).click();
+  await page.route('**/api/v1/traces?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Exploratory service unavailable' }) }));
+  await page.getByLabel('Search traces').fill('network-failure');
+  await expect(page.locator('.traces-panel .error')).toContainText('Exploratory service unavailable', { timeout: 20000 });
+  await page.unroute('**/api/v1/traces?**');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+  await expect(page.getByLabel('Search traces')).toBeVisible();
+  await page.screenshot({ path: '../docs/screenshots/exploratory-mobile.png', fullPage: true });
+  expect(errors).toEqual([]);
+});

@@ -1,0 +1,31 @@
+import { test, expect } from '@playwright/test';
+
+test('redesigned landing: product preview, FAQ, motion controls and mobile navigation', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Agents, understood.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause visualization' }).click();
+  await expect(page.getByRole('button', { name: 'Play visualization' })).toBeVisible();
+  await page.getByRole('button', { name: 'Play visualization' }).click();
+  await page.getByRole('tab', { name: 'Evaluations', exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: 'Evaluations preview' })).toContainText('92%');
+  await page.getByRole('tab', { name: 'Replay', exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: 'Replay preview' })).toContainText('Recorded reconstruction');
+  await page.getByRole('tab', { name: 'Traces', exact: true }).click();
+  await page.getByText('Can I replay a failed run?', { exact: true }).click();
+  await expect(page.locator('.faq-list details').nth(2)).toHaveAttribute('open', '');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: '../docs/screenshots/landing-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Capabilities', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: '../docs/screenshots/landing-mobile.png', fullPage: true });
+  await page.getByRole('link', { name: 'Start observing', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
